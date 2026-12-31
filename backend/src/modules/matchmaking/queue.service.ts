@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
+  computeRecentPartnerCooldownSeconds,
   QUEUE_ENTRY_TTL_SECONDS,
-  RECENT_PARTNER_COOLDOWN_SECONDS,
   type ChatMode,
 } from '../../shared';
 import { RedisService } from '../../infrastructure/redis/redis.service';
@@ -96,26 +96,55 @@ export class QueueService {
     );
   }
 
+  async getAdaptiveCooldownSeconds(): Promise<number> {
+    const onlineUsers = await this.redis.getClient().scard(ONLINE_USERS_KEY);
+    return computeRecentPartnerCooldownSeconds(onlineUsers);
+  }
+
   async setRecentPartner(userA: string, userB: string): Promise<void> {
     const client = this.redis.getClient();
+    const cooldownSeconds = await this.getAdaptiveCooldownSeconds();
+    const nowMs = Date.now();
+
     const pipeline = client.multi();
     pipeline.set(
       `${RECENT_PARTNER_PREFIX}${userA}`,
-      userB,
+      JSON.stringify({ partnerId: userB, matchedAt: nowMs }),
       'EX',
-      RECENT_PARTNER_COOLDOWN_SECONDS,
+      cooldownSeconds,
     );
     pipeline.set(
       `${RECENT_PARTNER_PREFIX}${userB}`,
-      userA,
+      JSON.stringify({ partnerId: userA, matchedAt: nowMs }),
       'EX',
-      RECENT_PARTNER_COOLDOWN_SECONDS,
+      cooldownSeconds,
     );
     await pipeline.exec();
   }
 
   async getRecentPartner(userId: string): Promise<string | null> {
-    return this.redis.getClient().get(`${RECENT_PARTNER_PREFIX}${userId}`);
+    const key = `${RECENT_PARTNER_PREFIX}${userId}`;
+    const raw = await this.redis.getClient().get(key);
+    if (!raw) return null;
+
+    try {
+      const parsed = JSON.parse(raw) as {
+        partnerId?: string;
+        matchedAt?: number;
+      };
+      if (!parsed.partnerId || !parsed.matchedAt) return null;
+
+      const cooldownSeconds = await this.getAdaptiveCooldownSeconds();
+      const elapsedSeconds = (Date.now() - parsed.matchedAt) / 1000;
+      if (elapsedSeconds >= cooldownSeconds) {
+        await this.redis.getClient().del(key);
+        return null;
+      }
+      return parsed.partnerId;
+    } catch {
+      // Backward compatibility if a plain string partnerId was stored
+      return raw;
+    }
   }
 
   async getStats(): Promise<{

@@ -5,6 +5,15 @@ export const REPORT_EVIDENCE_RETENTION_DAYS = 30;
 export const QUEUE_ENTRY_TTL_SECONDS = 300;
 export const RECENT_PARTNER_COOLDOWN_SECONDS = 120;
 
+export function computeRecentPartnerCooldownSeconds(
+  onlineUsers: number,
+): number {
+  if (onlineUsers <= 4) return 5;
+  if (onlineUsers <= 15) return 30;
+  if (onlineUsers <= 50) return 120;
+  return 300;
+}
+
 export const VALID_STATE_TRANSITIONS: Record<string, readonly string[]> = {
   IDLE: ['QUEUED'],
   QUEUED: ['MATCHED', 'IDLE', 'ENDED'],
