@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger } from "@nestjs/common";
 import {
   ConnectedSocket,
   MessageBody,
@@ -7,9 +7,9 @@ import {
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
-} from '@nestjs/websockets';
-import type { Server, Socket } from 'socket.io';
-import * as cookie from 'cookie';
+} from "@nestjs/websockets";
+import type { Server, Socket } from "socket.io";
+import * as cookie from "cookie";
 import {
   chatSendSchema,
   chatTypingSchema,
@@ -27,13 +27,14 @@ import {
   type ErrorCode,
   type ServerToClientEvents,
   type SessionUserDto,
-} from '../../shared';
-import { AuthService, SESSION_COOKIE_NAME } from '../auth/auth.service';
-import { MatchmakingService } from '../matchmaking/matchmaking.service';
-import { QueueService } from '../matchmaking/queue.service';
-import { SessionsService } from '../sessions/sessions.service';
-import { SafetyService } from '../safety/safety.service';
-import { ChatService } from './chat.service';
+} from "../../shared";
+import { AuthService, SESSION_COOKIE_NAME } from "../auth/auth.service";
+import { MatchmakingService } from "../matchmaking/matchmaking.service";
+import { QueueService } from "../matchmaking/queue.service";
+import { SessionsService } from "../sessions/sessions.service";
+import { SafetyService } from "../safety/safety.service";
+import { ChatService } from "./chat.service";
+import { corsOriginValidator } from "../../common/utils/cors";
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents> & {
   data: {
@@ -43,24 +44,10 @@ type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents> & {
 
 @WebSocketGateway({
   cors: {
-    origin: (
-      origin: string | undefined,
-      callback: (err: Error | null, allow?: boolean) => void,
-    ) => {
-      const allowed = (
-        process.env['FRONTEND_URL'] || 'http://localhost:5173'
-      )
-        .split(',')
-        .map((s) => s.trim());
-      if (!origin || allowed.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error('CORS origin not allowed'));
-      }
-    },
+    origin: corsOriginValidator,
     credentials: true,
   },
-  transports: ['websocket', 'polling'],
+  transports: ["websocket", "polling"],
 })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(ChatGateway.name);
@@ -91,53 +78,53 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     retryAfterSeconds?: number;
   } {
     if (
-      typeof err === 'object' &&
+      typeof err === "object" &&
       err !== null &&
-      'getResponse' in err &&
-      typeof (err as { getResponse: () => unknown }).getResponse === 'function'
+      "getResponse" in err &&
+      typeof (err as { getResponse: () => unknown }).getResponse === "function"
     ) {
       const resp = (err as { getResponse: () => unknown }).getResponse();
-      if (typeof resp === 'object' && resp !== null) {
+      if (typeof resp === "object" && resp !== null) {
         const obj = resp as Record<string, unknown>;
         return {
-          code: (obj['code'] as ErrorCode) ?? 'INTERNAL_ERROR',
+          code: (obj["code"] as ErrorCode) ?? "INTERNAL_ERROR",
           message:
-            typeof obj['message'] === 'string'
-              ? obj['message']
-              : 'Request failed',
+            typeof obj["message"] === "string"
+              ? obj["message"]
+              : "Request failed",
           retryAfterSeconds:
-            typeof obj['retryAfterSeconds'] === 'number'
-              ? obj['retryAfterSeconds']
+            typeof obj["retryAfterSeconds"] === "number"
+              ? obj["retryAfterSeconds"]
               : undefined,
         };
       }
     }
     if (err instanceof Error) {
-      return { code: 'INTERNAL_ERROR', message: err.message };
+      return { code: "INTERNAL_ERROR", message: err.message };
     }
-    return { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' };
+    return { code: "INTERNAL_ERROR", message: "An unexpected error occurred" };
   }
 
   async handleConnection(client: TypedSocket): Promise<void> {
     try {
-      const rawCookie = client.handshake.headers.cookie ?? '';
+      const rawCookie = client.handshake.headers.cookie ?? "";
       const parsed = cookie.parse(rawCookie);
       const token = parsed[SESSION_COOKIE_NAME];
       const user = await this.authService.getUserFromToken(token);
 
       if (!user) {
-        client.emit('server:error', {
-          code: 'UNAUTHORIZED',
-          message: 'Valid session cookie required.',
+        client.emit("server:error", {
+          code: "UNAUTHORIZED",
+          message: "Valid session cookie required.",
         });
         client.disconnect(true);
         return;
       }
 
-      if (user.status === 'BANNED') {
-        client.emit('server:error', {
-          code: 'USER_BANNED',
-          message: 'Your access has been suspended.',
+      if (user.status === "BANNED") {
+        client.emit("server:error", {
+          code: "USER_BANNED",
+          message: "Your access has been suspended.",
         });
         client.disconnect(true);
         return;
@@ -149,7 +136,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.logger.debug(`Socket connected: ${client.id} (user ${user.id})`);
     } catch (error) {
       const errInfo = this.extractError(error);
-      client.emit('server:error', errInfo);
+      client.emit("server:error", errInfo);
       client.disconnect(true);
     }
   }
@@ -171,9 +158,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         await this.matchmakingService.handleUserDisconnect(user.id);
 
       if (endedSession && partnerId) {
-        this.server.to(this.userRoom(partnerId)).emit('match:ended', {
+        this.server.to(this.userRoom(partnerId)).emit("match:ended", {
           sessionId: endedSession.id,
-          reason: 'DISCONNECTED',
+          reason: "DISCONNECTED",
           endedAt: new Date().toISOString(),
         });
       }
@@ -186,7 +173,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  @SubscribeMessage('match:join')
+  @SubscribeMessage("match:join")
   async handleMatchJoin(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -195,7 +182,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!user) {
       return {
         ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Not authenticated' },
+        error: { code: "UNAUTHORIZED", message: "Not authenticated" },
       };
     }
 
@@ -204,8 +191,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return {
         ok: false,
         error: {
-          code: 'VALIDATION_ERROR',
-          message: parsed.error.errors[0]?.message ?? 'Invalid match payload',
+          code: "VALIDATION_ERROR",
+          message: parsed.error.errors[0]?.message ?? "Invalid match payload",
         },
       };
     }
@@ -222,7 +209,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           mode: result.mode,
           queuedAt: result.queuedAt,
         };
-        client.emit('match:queued', queuedPayload);
+        client.emit("match:queued", queuedPayload);
         return { ok: true, data: queuedPayload };
       }
 
@@ -235,21 +222,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       ]);
 
       // Assign deterministic WebRTC initiator role to avoid offer glare
-      this.server.to(this.userRoom(user.id)).emit('match:found', {
+      this.server.to(this.userRoom(user.id)).emit("match:found", {
         sessionId: session.id,
         mode: session.mode,
         partnerId,
-        partnerLabel: 'Stranger',
+        partnerLabel: "Stranger",
         state: session.state,
         startedAt: session.startedAt,
         isInitiator: true,
       });
 
-      this.server.to(this.userRoom(partnerId)).emit('match:found', {
+      this.server.to(this.userRoom(partnerId)).emit("match:found", {
         sessionId: session.id,
         mode: session.mode,
         partnerId: user.id,
-        partnerLabel: 'Stranger',
+        partnerLabel: "Stranger",
         state: session.state,
         startedAt: session.startedAt,
         isInitiator: false,
@@ -265,12 +252,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       };
     } catch (err) {
       const error = this.extractError(err);
-      client.emit('server:error', error);
+      client.emit("server:error", error);
       return { ok: false, error };
     }
   }
 
-  @SubscribeMessage('match:cancel')
+  @SubscribeMessage("match:cancel")
   async handleMatchCancel(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -279,7 +266,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!user) {
       return {
         ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Not authenticated' },
+        error: { code: "UNAUTHORIZED", message: "Not authenticated" },
       };
     }
 
@@ -287,16 +274,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!parsed.success) {
       return {
         ok: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Invalid cancel payload' },
+        error: { code: "VALIDATION_ERROR", message: "Invalid cancel payload" },
       };
     }
 
     try {
       const cancelled = await this.matchmakingService.cancelQueue(user.id);
       if (cancelled) {
-        client.emit('match:cancelled', {
+        client.emit("match:cancelled", {
           requestId: parsed.data.requestId,
-          reason: 'User cancelled search',
+          reason: "User cancelled search",
         });
       }
       return { ok: true, data: { cancelled } };
@@ -305,7 +292,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  @SubscribeMessage('match:next')
+  @SubscribeMessage("match:next")
   async handleMatchNext(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -314,7 +301,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!user) {
       return {
         ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Not authenticated' },
+        error: { code: "UNAUTHORIZED", message: "Not authenticated" },
       };
     }
 
@@ -322,7 +309,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!parsed.success) {
       return {
         ok: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Invalid skip payload' },
+        error: { code: "VALIDATION_ERROR", message: "Invalid skip payload" },
       };
     }
 
@@ -334,15 +321,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         );
 
       const endedAt = new Date().toISOString();
-      this.server.to(this.userRoom(partnerId)).emit('match:ended', {
+      this.server.to(this.userRoom(partnerId)).emit("match:ended", {
         sessionId: endedSession.id,
-        reason: 'PARTNER_LEFT',
+        reason: "PARTNER_LEFT",
         endedAt,
       });
 
-      this.server.to(this.userRoom(user.id)).emit('match:ended', {
+      this.server.to(this.userRoom(user.id)).emit("match:ended", {
         sessionId: endedSession.id,
-        reason: 'SKIPPED',
+        reason: "SKIPPED",
         endedAt,
       });
 
@@ -355,7 +342,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  @SubscribeMessage('session:leave')
+  @SubscribeMessage("session:leave")
   async handleSessionLeave(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -364,7 +351,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!user) {
       return {
         ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Not authenticated' },
+        error: { code: "UNAUTHORIZED", message: "Not authenticated" },
       };
     }
 
@@ -372,7 +359,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!parsed.success) {
       return {
         ok: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Invalid leave payload' },
+        error: { code: "VALIDATION_ERROR", message: "Invalid leave payload" },
       };
     }
 
@@ -384,14 +371,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       if (result) {
         const endedAt = new Date().toISOString();
-        this.server.to(this.userRoom(result.partnerId)).emit('match:ended', {
+        this.server.to(this.userRoom(result.partnerId)).emit("match:ended", {
           sessionId: result.endedSession.id,
-          reason: 'PARTNER_LEFT',
+          reason: "PARTNER_LEFT",
           endedAt,
         });
-        this.server.to(this.userRoom(user.id)).emit('match:ended', {
+        this.server.to(this.userRoom(user.id)).emit("match:ended", {
           sessionId: result.endedSession.id,
-          reason: 'USER_LEFT',
+          reason: "USER_LEFT",
           endedAt,
         });
         const roomName = this.sessionRoom(result.endedSession.id);
@@ -404,7 +391,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  @SubscribeMessage('webrtc:offer')
+  @SubscribeMessage("webrtc:offer")
   async handleWebRtcOffer(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -417,16 +404,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const session = await this.sessionsService.getSession(
       parsed.data.sessionId,
     );
-    if (!session || session.state === 'ENDED' || session.mode !== 'VIDEO') {
+    if (!session || session.state === "ENDED" || session.mode !== "VIDEO") {
       return;
     }
     const partnerId = this.sessionsService.getPartnerId(session, user.id);
     if (!partnerId) return;
 
-    this.server.to(this.userRoom(partnerId)).emit('webrtc:offer', parsed.data);
+    this.server.to(this.userRoom(partnerId)).emit("webrtc:offer", parsed.data);
   }
 
-  @SubscribeMessage('webrtc:answer')
+  @SubscribeMessage("webrtc:answer")
   async handleWebRtcAnswer(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -439,16 +426,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const session = await this.sessionsService.getSession(
       parsed.data.sessionId,
     );
-    if (!session || session.state === 'ENDED' || session.mode !== 'VIDEO') {
+    if (!session || session.state === "ENDED" || session.mode !== "VIDEO") {
       return;
     }
     const partnerId = this.sessionsService.getPartnerId(session, user.id);
     if (!partnerId) return;
 
-    this.server.to(this.userRoom(partnerId)).emit('webrtc:answer', parsed.data);
+    this.server.to(this.userRoom(partnerId)).emit("webrtc:answer", parsed.data);
   }
 
-  @SubscribeMessage('webrtc:ice-candidate')
+  @SubscribeMessage("webrtc:ice-candidate")
   async handleWebRtcIceCandidate(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -461,7 +448,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const session = await this.sessionsService.getSession(
       parsed.data.sessionId,
     );
-    if (!session || session.state === 'ENDED' || session.mode !== 'VIDEO') {
+    if (!session || session.state === "ENDED" || session.mode !== "VIDEO") {
       return;
     }
     const partnerId = this.sessionsService.getPartnerId(session, user.id);
@@ -469,10 +456,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     this.server
       .to(this.userRoom(partnerId))
-      .emit('webrtc:ice-candidate', parsed.data);
+      .emit("webrtc:ice-candidate", parsed.data);
   }
 
-  @SubscribeMessage('chat:send')
+  @SubscribeMessage("chat:send")
   async handleChatSend(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -481,7 +468,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!user) {
       return {
         ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Not authenticated' },
+        error: { code: "UNAUTHORIZED", message: "Not authenticated" },
       };
     }
 
@@ -490,8 +477,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return {
         ok: false,
         error: {
-          code: 'VALIDATION_ERROR',
-          message: parsed.error.errors[0]?.message ?? 'Invalid message',
+          code: "VALIDATION_ERROR",
+          message: parsed.error.errors[0]?.message ?? "Invalid message",
         },
       };
     }
@@ -502,16 +489,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         parsed.data,
       );
 
-      this.server.to(this.userRoom(partnerId)).emit('chat:message', {
+      this.server.to(this.userRoom(partnerId)).emit("chat:message", {
         ...message,
-        senderLabel: 'Stranger',
+        senderLabel: "Stranger",
       });
 
       return {
         ok: true,
         data: {
           ...message,
-          senderLabel: 'You',
+          senderLabel: "You",
         },
       };
     } catch (err) {
@@ -519,7 +506,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  @SubscribeMessage('chat:typing')
+  @SubscribeMessage("chat:typing")
   async handleChatTyping(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -533,19 +520,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const session = await this.sessionsService.getSession(
       parsed.data.sessionId,
     );
-    if (!session || session.state === 'ENDED') return;
+    if (!session || session.state === "ENDED") return;
 
     const partnerId = this.sessionsService.getPartnerId(session, user.id);
     if (!partnerId) return;
 
-    this.server.to(this.userRoom(partnerId)).emit('chat:typing', {
+    this.server.to(this.userRoom(partnerId)).emit("chat:typing", {
       sessionId: parsed.data.sessionId,
       senderId: user.id,
       isTyping: parsed.data.isTyping,
     });
   }
 
-  @SubscribeMessage('safety:report')
+  @SubscribeMessage("safety:report")
   async handleSafetyReport(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -554,7 +541,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!user) {
       return {
         ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Not authenticated' },
+        error: { code: "UNAUTHORIZED", message: "Not authenticated" },
       };
     }
 
@@ -563,8 +550,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return {
         ok: false,
         error: {
-          code: 'VALIDATION_ERROR',
-          message: parsed.error.errors[0]?.message ?? 'Invalid report payload',
+          code: "VALIDATION_ERROR",
+          message: parsed.error.errors[0]?.message ?? "Invalid report payload",
         },
       };
     }
@@ -574,14 +561,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         user.id,
         parsed.data,
       );
-      client.emit('safety:report:received', receipt);
+      client.emit("safety:report:received", receipt);
       return { ok: true, data: receipt };
     } catch (err) {
       return { ok: false, error: this.extractError(err) };
     }
   }
 
-  @SubscribeMessage('safety:block')
+  @SubscribeMessage("safety:block")
   async handleSafetyBlock(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() body: unknown,
@@ -590,7 +577,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!user) {
       return {
         ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Not authenticated' },
+        error: { code: "UNAUTHORIZED", message: "Not authenticated" },
       };
     }
 
@@ -599,8 +586,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return {
         ok: false,
         error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid block payload',
+          code: "VALIDATION_ERROR",
+          message: "Invalid block payload",
         },
       };
     }
@@ -612,16 +599,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
 
       const endedAt = new Date().toISOString();
-      this.server.to(this.userRoom(result.blockedUserId)).emit('match:ended', {
+      this.server.to(this.userRoom(result.blockedUserId)).emit("match:ended", {
         sessionId: result.sessionId,
-        reason: 'BLOCKED',
+        reason: "BLOCKED",
         endedAt,
       });
 
-      client.emit('safety:block:confirmed', result);
-      client.emit('match:ended', {
+      client.emit("safety:block:confirmed", result);
+      client.emit("match:ended", {
         sessionId: result.sessionId,
-        reason: 'BLOCKED',
+        reason: "BLOCKED",
         endedAt,
       });
 
